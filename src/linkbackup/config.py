@@ -32,8 +32,12 @@ class Config:
     sources: tuple[Source, ...]
 
 
-def _normalize(value: str) -> Path:
-    return Path(value).expanduser().resolve()
+def _normalize(value: str, base_dir: Path) -> Path:
+    """Resolve value; a relative path is taken relative to base_dir (the config folder)."""
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = base_dir / path
+    return path.resolve()
 
 
 def _require_str(value: object, key: str) -> str:
@@ -42,7 +46,7 @@ def _require_str(value: object, key: str) -> str:
     return value
 
 
-def _parse_source(raw: object, index: int) -> Source:
+def _parse_source(raw: object, index: int, base_dir: Path) -> Source:
     if not isinstance(raw, dict):
         raise ConfigError(f"sources[{index}] must be a table")
     name = raw.get("name")
@@ -50,7 +54,7 @@ def _parse_source(raw: object, index: int) -> Source:
         raise ConfigError(
             f"sources[{index}].name {name!r} is invalid: use only letters, digits, '_' and '-'"
         )
-    path = _normalize(_require_str(raw.get("path"), f"sources[{index}].path"))
+    path = _normalize(_require_str(raw.get("path"), f"sources[{index}].path"), base_dir)
     if not path.is_dir():
         raise ConfigError(f"source '{name}': path does not exist or is not a folder: {path}")
     exclude = raw.get("exclude", [])
@@ -70,8 +74,11 @@ def load_config(path: Path) -> Config:
         raise ConfigError(f"cannot read config file {path}: {exc}") from None
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"invalid TOML in {path}: {exc}") from None
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"config file {path} is not valid UTF-8: {exc}") from None
 
-    target = _normalize(_require_str(data.get("target"), "target"))
+    base_dir = path.absolute().parent
+    target = _normalize(_require_str(data.get("target"), "target"), base_dir)
     if not target.parent.is_dir():
         raise ConfigError(f"'target' parent folder does not exist: {target.parent}")
 
@@ -86,13 +93,16 @@ def load_config(path: Path) -> Config:
     raw_sources = data.get("sources")
     if not isinstance(raw_sources, list) or not raw_sources:
         raise ConfigError("'sources' must contain at least one [[sources]] entry")
-    sources = tuple(_parse_source(raw, i) for i, raw in enumerate(raw_sources))
+    sources = tuple(_parse_source(raw, i, base_dir) for i, raw in enumerate(raw_sources))
 
     seen: set[str] = set()
     for src in sources:
-        if src.name in seen:
-            raise ConfigError(f"duplicate source name: '{src.name}'")
-        seen.add(src.name)
+        # Case-insensitive: on Windows "Docs" and "docs" would be the same folder.
+        if src.name.casefold() in seen:
+            raise ConfigError(
+                f"duplicate source name: '{src.name}' (names must differ in more than case)"
+            )
+        seen.add(src.name.casefold())
         if target.is_relative_to(src.path):
             raise ConfigError(f"'target' {target} must not be inside source '{src.name}' ({src.path})")
         if src.path.is_relative_to(target):

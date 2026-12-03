@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from linkbackup.config import ConfigError, load_config
@@ -128,3 +130,39 @@ def test_example_config_parses():
         data = tomllib.load(handle)
     assert {"target", "keep", "allow_full_copy", "sources"} <= data.keys()
     assert data["sources"][0]["name"] == "ausbildung"
+
+
+def test_source_names_differing_only_in_case(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    f = tmp_path / "c.toml"
+    f.write_text(
+        f'target = "{(tmp_path / "t").as_posix()}"\n'
+        f'[[sources]]\nname = "Docs"\npath = "{(tmp_path / "a").as_posix()}"\n'
+        f'[[sources]]\nname = "docs"\npath = "{(tmp_path / "b").as_posix()}"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="(?i)duplicate source name"):
+        load_config(f)
+
+
+def test_config_not_utf8(tmp_path):
+    f = tmp_path / "c.toml"
+    f.write_bytes(b'target = "E:/Backups \xff\xfe"\n')
+    with pytest.raises(ConfigError, match="c.toml"):
+        load_config(f)
+
+
+def test_relative_paths_resolve_against_config_folder(tmp_path, monkeypatch):
+    cfg_dir = tmp_path / "cfg"
+    (cfg_dir / "data").mkdir(parents=True)
+    f = cfg_dir / "linkbackup.toml"
+    f.write_text(
+        'target = "backups"\n[[sources]]\nname = "data"\npath = "data"\n', encoding="utf-8"
+    )
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    config = load_config(Path("../cfg/linkbackup.toml"))
+    assert config.target == (cfg_dir / "backups").resolve()
+    assert config.sources[0].path == (cfg_dir / "data").resolve()
