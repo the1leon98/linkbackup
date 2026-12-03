@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import logging
 import os
+import stat
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -98,7 +99,12 @@ def _backup_source(
     entries: dict[str, store.FileEntry],
     result: BackupResult,
 ) -> None:
-    for dirpath, dirnames, filenames in os.walk(source.path, followlinks=False):
+    def walk_failed(exc: OSError) -> None:
+        rel = Path(exc.filename).relative_to(source.path) if exc.filename else Path()
+        _file_failed(result, "/".join((source.name, *rel.parts)), exc)
+
+    walker = os.walk(source.path, followlinks=False, onerror=walk_failed)
+    for dirpath, dirnames, filenames in walker:
         here = Path(dirpath)
         rel_dir = here.relative_to(source.path)
         dest_dir = dest / source.name / rel_dir if dest else None
@@ -150,7 +156,7 @@ def _backup_file(
     old = base_entries.get(key)
     if base and old and old.size == st.st_size and old.mtime_ns == st.st_mtime_ns:
         if dest_file:
-            os.link(base / key, dest_file)
+            _link(base / key, dest_file)
         entries[key] = old
         result.linked += 1
         return
@@ -167,6 +173,18 @@ def _backup_file(
     entries[key] = store.FileEntry(st.st_size, st.st_mtime_ns, digest)
     result.copied += 1
     result.bytes_copied += st.st_size
+
+
+def _link(src: Path, dst: Path) -> None:
+    try:
+        os.link(src, dst)
+    except PermissionError:
+        # Windows may refuse to link read-only files: lift the flag for the retry.
+        os.chmod(src, stat.S_IREAD | stat.S_IWRITE)
+        try:
+            os.link(src, dst)
+        finally:
+            store.make_readonly(src)
 
 
 def _file_failed(result: BackupResult, key: str, exc: OSError) -> None:

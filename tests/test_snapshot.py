@@ -220,3 +220,40 @@ def test_lock_present_raises(make_config):
     with pytest.raises(LockError):
         run_backup(cfg, now=T1)
     assert (cfg.target / store.LOCK_NAME).exists()
+
+
+def test_unreadable_subdirectory_is_reported(make_config, monkeypatch):
+    cfg = make_config()
+    real = os.scandir
+
+    def scandir(path="."):
+        if Path(path).name == "sub":
+            raise PermissionError(errno.EACCES, "denied", str(path))
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    r = run_backup(cfg, now=T1)
+    assert r.failed == ["docs/sub"]
+    assert any("docs/sub" in w for w in r.warnings)
+    assert set(read_manifest(r.snapshot)) == ALL_KEYS - {"docs/sub/b.txt"}
+
+
+def test_link_retries_after_permission_error_on_readonly_base(make_config, monkeypatch):
+    cfg = make_config()
+    r1 = run_backup(cfg, now=T1)
+    real = os.link
+    calls = []
+
+    def link(src, dst, **kwargs):
+        calls.append(src)
+        if len(calls) == 1 and not Path(src).stat().st_mode & stat.S_IWRITE:
+            raise PermissionError(errno.EACCES, "denied")
+        return real(src, dst, **kwargs)
+
+    monkeypatch.setattr(os, "link", link)
+    r2 = run_backup(cfg, now=T2)
+    assert r2.linked == 4 and r2.failed == []
+    assert len(calls) == 5  # one retry
+    assert os.path.samefile(r1.snapshot / "docs/a.txt", r2.snapshot / "docs/a.txt")
+    for snap in (r1.snapshot, r2.snapshot):
+        assert not (snap / "docs/a.txt").stat().st_mode & stat.S_IWRITE
