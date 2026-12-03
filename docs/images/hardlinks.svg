@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="470" viewBox="0 0 900 470" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <rect width="900" height="470" rx="14" fill="#ffffff"/>
+  <text x="450" y="38" text-anchor="middle" font-size="20" font-weight="600" fill="#1f2328">Three snapshots, every file stored only once</text>
+
+  <!-- snapshot cards -->
+  <g font-size="14" fill="#1f2328">
+    <!-- card 1 -->
+    <rect x="40" y="62" width="250" height="196" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="60" y="90" font-weight="600" font-size="15">2026-12-01_18-00-00</text>
+    <rect x="60" y="110" width="14" height="14" rx="3" fill="#0969da"/><text x="84" y="122">KW48.md</text>
+    <rect x="60" y="140" width="14" height="14" rx="3" fill="#8250df"/><text x="84" y="152">KW49.md</text>
+    <rect x="60" y="170" width="14" height="14" rx="3" fill="#1a7f37"/><text x="84" y="182">LF5_Software.pdf</text>
+    <text x="60" y="240" font-size="13" fill="#57606a">first run: everything copied</text>
+
+    <!-- card 2 -->
+    <rect x="325" y="62" width="250" height="196" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="345" y="90" font-weight="600" font-size="15">2026-12-02_18-00-00</text>
+    <rect x="345" y="110" width="14" height="14" rx="3" fill="#0969da"/><text x="369" y="122">KW48.md</text>
+    <rect x="345" y="140" width="14" height="14" rx="3" fill="#cf222e"/><text x="369" y="152">KW49.md</text><text x="440" y="152" font-size="12" fill="#cf222e">changed</text>
+    <rect x="345" y="170" width="14" height="14" rx="3" fill="#1a7f37"/><text x="369" y="182">LF5_Software.pdf</text>
+    <text x="345" y="240" font-size="13" fill="#57606a">1 copied, rest hardlinked</text>
+
+    <!-- card 3 -->
+    <rect x="610" y="62" width="250" height="196" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="630" y="90" font-weight="600" font-size="15">2026-12-03_18-00-00</text>
+    <rect x="630" y="110" width="14" height="14" rx="3" fill="#0969da"/><text x="654" y="122">KW48.md</text>
+    <rect x="630" y="140" width="14" height="14" rx="3" fill="#cf222e"/><text x="654" y="152">KW49.md</text>
+    <rect x="630" y="170" width="14" height="14" rx="3" fill="#1a7f37"/><text x="654" y="182">LF5_Software.pdf</text>
+    <rect x="630" y="200" width="14" height="14" rx="3" fill="#bf8700"/><text x="654" y="212">KW50.md</text><text x="725" y="212" font-size="12" fill="#bf8700">new</text>
+    <text x="630" y="240" font-size="13" fill="#57606a">1 copied, rest hardlinked</text>
+  </g>
+
+  <!-- arrow down -->
+  <g stroke="#8c959f" stroke-width="2" fill="none">
+    <path d="M450 272 L450 306"/><path d="M442 298 L450 308 L458 298"/>
+  </g>
+
+  <!-- disk -->
+  <rect x="40" y="318" width="820" height="112" rx="10" fill="#ffffff" stroke="#8c959f" stroke-dasharray="6 4"/>
+  <text x="60" y="344" font-size="15" font-weight="600" fill="#1f2328">Data on the backup drive</text>
+  <g font-size="13" fill="#ffffff" font-weight="600">
+    <rect x="60"  y="358" width="140" height="52" rx="8" fill="#0969da"/><text x="130" y="381" text-anchor="middle">KW48.md</text><text x="130" y="399" text-anchor="middle" font-weight="400">stored 1×</text>
+    <rect x="215" y="358" width="140" height="52" rx="8" fill="#8250df"/><text x="285" y="381" text-anchor="middle">KW49.md (old)</text><text x="285" y="399" text-anchor="middle" font-weight="400">stored 1×</text>
+    <rect x="370" y="358" width="140" height="52" rx="8" fill="#cf222e"/><text x="440" y="381" text-anchor="middle">KW49.md (new)</text><text x="440" y="399" text-anchor="middle" font-weight="400">stored 1×</text>
+    <rect x="525" y="358" width="140" height="52" rx="8" fill="#1a7f37"/><text x="595" y="381" text-anchor="middle">LF5_Software.pdf</text><text x="595" y="399" text-anchor="middle" font-weight="400">2.4 MB, stored 1×</text>
+    <rect x="680" y="358" width="160" height="52" rx="8" fill="#bf8700"/><text x="760" y="381" text-anchor="middle">KW50.md</text><text x="760" y="399" text-anchor="middle" font-weight="400">stored 1×</text>
+  </g>
+  <text x="450" y="455" text-anchor="middle" font-size="13" fill="#57606a">Same colour = same data on disk (hardlink). Each snapshot still looks like a complete folder.</text>
+</svg>

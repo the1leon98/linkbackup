@@ -4,6 +4,29 @@
 
 Hardlink-based versioned folder backups for Windows and Linux. Python 3.11+, no runtime dependencies.
 
+![How hardlink snapshots work](docs/images/hardlinks.svg)
+
+## Screenshots
+
+**Three backups in a row:** the first run copies everything, later runs only copy what changed
+and hardlink the rest. / *Drei Backups nacheinander: Der erste Lauf kopiert alles, danach wird
+nur Geändertes kopiert.*
+
+![linkbackup backup](docs/images/backup.png)
+
+**Each snapshot looks like a complete folder, but only the first one really uses space**
+(`du` counts hardlinked data once). / *Jeder Snapshot ist ein vollständiger Ordner, belegt aber
+kaum zusätzlichen Platz.*
+
+![linkbackup list, du and tree](docs/images/list.png)
+
+**`verify` detects damaged files, `restore` never overwrites without `--force`.** /
+*`verify` erkennt beschädigte Dateien, `restore` überschreibt nichts ohne `--force`.*
+
+![linkbackup verify and restore](docs/images/verify-restore.png)
+
+<sub>Screenshots show real output of the tool from a demo run (Linux, simulated dates).</sub>
+
 ## English summary
 
 `linkbackup` backs up a few important folders into timestamped snapshots on a target drive.
@@ -42,24 +65,13 @@ haben, werden nicht erneut kopiert, sondern per **Hardlink** auf die Datei im vo
 verlinkt. Ein Hardlink ist ein zweiter Name für dieselben Daten auf dem Datenträger. Die Datei
 belegt deshalb nur einmal Platz, erscheint aber in jedem Snapshot als normale Datei.
 
-```
-Snapshot 2026-12-01_18-00-00/        Snapshot 2026-12-03_18-00-00/
+![Hardlink-Snapshots als Schaubild](docs/images/hardlinks.svg)
 
-  ausbildung/bericht.docx  ----+---->  ausbildung/bericht.docx
-        (unveraendert)         |        (gleiche Daten, 1x gespeichert)
-                          Daten A
-
-  ausbildung/notizen.txt  ---> Daten B1
-        (alte Version)
-
-                                       ausbildung/notizen.txt ---> Daten B2
-                                        (geaendert: neue Kopie, 2x vorhanden)
-```
-
-Die unveränderte Datei `bericht.docx` ist in beiden Snapshots dieselbe Datei auf dem
-Datenträger. Die geänderte Datei `notizen.txt` existiert zweimal: einmal in der alten und
-einmal in der neuen Version. Wird ein Snapshot gelöscht, bleiben die Daten erhalten, solange
-ein anderer Snapshot sie noch verwendet.
+Im Schaubild ist `KW48.md` unverändert. Sie ist in allen drei Snapshots dieselbe Datei auf dem
+Datenträger (gleiche Farbe) und belegt nur einmal Platz. `KW49.md` wurde am 2. Dezember geändert.
+Deshalb gibt es sie zweimal: die alte Version im ersten Snapshot, die neue in den beiden
+späteren. Wird ein Snapshot gelöscht, bleiben die Daten erhalten, solange ein anderer Snapshot
+sie noch verwendet.
 
 Weitere Eigenschaften:
 
