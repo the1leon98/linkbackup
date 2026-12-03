@@ -60,7 +60,8 @@ def _build_parser() -> argparse.ArgumentParser:
 def _cmd_backup(config: Config, args: argparse.Namespace) -> int:
     if args.dry_run:
         result = run_backup(config, dry_run=True)
-        removed = prune(config.target, config.keep, dry_run=True)
+        # The new snapshot would count too, so one fewer existing one is kept.
+        removed = prune(config.target, config.keep - 1, dry_run=True)
         print(f"Dry run: would copy {result.copied} files "
               f"({format_size(result.bytes_copied)}), link {result.linked} files.")
         for path in removed:
@@ -171,6 +172,8 @@ def main(argv: list[str] | None = None) -> int:
     stderr_handler = logging.StreamHandler(sys.stderr)
     stderr_handler.setLevel(logging.WARNING)
     stderr_handler.setFormatter(logging.Formatter("warning: %(message)s"))
+    # Errors are printed as "error: ..." below; only the log file gets them via logging.
+    stderr_handler.addFilter(lambda record: record.levelno < logging.ERROR)
     handlers.append(stderr_handler)
     log.addHandler(stderr_handler)
     try:
@@ -188,9 +191,11 @@ def main(argv: list[str] | None = None) -> int:
             log.addHandler(file_handler)
         return _COMMANDS[args.command](config, args)
     except ConfigError as exc:
+        log.error("%s", exc)
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except (BackupError, store.LockError, store.ManifestError, RestoreError, OSError) as exc:
+        log.error("%s", exc)
         print(f"error: {exc}", file=sys.stderr)
         return 1
     finally:

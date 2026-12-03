@@ -215,3 +215,24 @@ def test_restore_with_corrupt_manifest_exit_1(make_config, tmp_path, capsys):
     err = capsys.readouterr().err
     assert err.startswith("error: manifest of snapshot") and "Traceback" not in err
     assert not (tmp_path / "out").exists()
+
+
+def test_backup_dry_run_reports_snapshot_pruned_by_new_one(make_config, tmp_path, capsys):
+    config = make_config(keep=1)
+    cfg = tmp_path / "config.toml"
+    assert run(cfg, "backup") == 0
+    [snap] = store.list_snapshots(config.target)
+    capsys.readouterr()
+    assert run(cfg, "backup", "--dry-run") == 0
+    assert f"Would remove snapshot: {snap.name}" in capsys.readouterr().out
+    assert store.list_snapshots(config.target) == [snap]
+
+
+def test_aborted_backup_is_logged(make_config, tmp_path, monkeypatch, capsys):
+    config = make_config()
+    monkeypatch.setattr(store, "supports_hardlinks", lambda target: False)
+    assert run(tmp_path / "config.toml", "backup") == 1
+    log = (config.target / "linkbackup.log").read_text(encoding="utf-8")
+    assert "ERROR" in log and "NTFS" in log
+    err = capsys.readouterr().err
+    assert err.count("NTFS") == 1 and "warning:" not in err
