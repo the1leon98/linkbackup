@@ -117,3 +117,14 @@ def test_target_parent_missing(tmp_path):
     )
     with pytest.raises(ConfigError, match="usb"):
         load_config(f)
+
+
+def test_example_config_parses():
+    import tomllib
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "linkbackup.example.toml"
+    with path.open("rb") as handle:
+        data = tomllib.load(handle)
+    assert {"target", "keep", "allow_full_copy", "sources"} <= data.keys()
+    assert data["sources"][0]["name"] == "ausbildung"
