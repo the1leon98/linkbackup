@@ -1,0 +1,119 @@
+import pytest
+
+from linkbackup.config import ConfigError, load_config
+
+
+def test_valid_config_loads(make_config, tmp_path):
+    cfg = make_config(keep=5)
+    assert cfg.keep == 5 and cfg.allow_full_copy is False
+    assert [s.name for s in cfg.sources] == ["docs", "code"]
+    assert cfg.target == (tmp_path / "target").resolve()
+    assert cfg.sources[0].path == (tmp_path / "src" / "docs").resolve()
+
+
+def test_allow_full_copy_true(make_config):
+    assert make_config(allow_full_copy=True).allow_full_copy is True
+
+
+def test_defaults(tmp_path):
+    (tmp_path / "s").mkdir()
+    cfg_file = tmp_path / "c.toml"
+    cfg_file.write_text(
+        f'target = "{tmp_path / "t"}"\n[[sources]]\nname = "s"\npath = "{tmp_path / "s"}"\n'
+    )
+    cfg = load_config(cfg_file)
+    assert cfg.keep == 10
+    assert cfg.allow_full_copy is False
+    assert cfg.sources[0].exclude == ()
+
+
+def test_exclude_loaded(make_config, tmp_path):
+    src = tmp_path / "src" / "docs"
+    cfg = make_config(sources=[{"name": "docs", "path": str(src), "exclude": ["*.tmp", "cache"]}])
+    assert cfg.sources[0].exclude == ("*.tmp", "cache")
+
+
+@pytest.mark.parametrize("keep", [0, 1001, "10"])
+def test_keep_out_of_range_or_wrong_type(make_config, tmp_path, keep):
+    with pytest.raises(ConfigError, match="keep"):
+        if isinstance(keep, str):
+            # make_config writes keep as a bare TOML literal; "10" needs quoting
+            make_config(keep=f'"{keep}"')
+        else:
+            make_config(keep=keep)
+
+
+@pytest.mark.parametrize("keep", [1, 1000])
+def test_keep_bounds_accepted(make_config, keep):
+    assert make_config(keep=keep).keep == keep
+
+
+def test_missing_file(tmp_path):
+    missing = tmp_path / "nope.toml"
+    with pytest.raises(ConfigError, match="nope.toml"):
+        load_config(missing)
+
+
+def test_invalid_toml(tmp_path):
+    f = tmp_path / "bad.toml"
+    f.write_text("this is = = not toml")
+    with pytest.raises(ConfigError):
+        load_config(f)
+
+
+def test_no_sources(make_config):
+    with pytest.raises(ConfigError, match="sources"):
+        make_config(sources=[])
+
+
+def test_duplicate_source_names(make_config, tmp_path):
+    src = tmp_path / "src"
+    with pytest.raises(ConfigError, match="docs"):
+        make_config(
+            sources=[
+                {"name": "docs", "path": str(src / "docs")},
+                {"name": "docs", "path": str(src / "code")},
+            ]
+        )
+
+
+@pytest.mark.parametrize("name", ["", "a/b", "../x", "a b"])
+def test_invalid_source_name(make_config, tmp_path, name):
+    with pytest.raises(ConfigError, match="name"):
+        make_config(sources=[{"name": name, "path": str(tmp_path / "src" / "docs")}])
+
+
+def test_source_path_missing(make_config, tmp_path):
+    missing = tmp_path / "src" / "ghost"
+    with pytest.raises(ConfigError, match="ghost"):
+        make_config(sources=[{"name": "ghost", "path": str(missing)}])
+
+
+def test_target_inside_source(tmp_path):
+    (tmp_path / "s").mkdir()
+    f = tmp_path / "c.toml"
+    f.write_text(
+        f'target = "{tmp_path / "s" / "backups"}"\n[[sources]]\nname = "s"\npath = "{tmp_path / "s"}"\n'
+    )
+    with pytest.raises(ConfigError, match="target"):
+        load_config(f)
+
+
+def test_source_inside_target(tmp_path):
+    (tmp_path / "t" / "s").mkdir(parents=True)
+    f = tmp_path / "c.toml"
+    f.write_text(
+        f'target = "{tmp_path / "t"}"\n[[sources]]\nname = "s"\npath = "{tmp_path / "t" / "s"}"\n'
+    )
+    with pytest.raises(ConfigError, match="target"):
+        load_config(f)
+
+
+def test_target_parent_missing(tmp_path):
+    (tmp_path / "s").mkdir()
+    f = tmp_path / "c.toml"
+    f.write_text(
+        f'target = "{tmp_path / "usb" / "backups"}"\n[[sources]]\nname = "s"\npath = "{tmp_path / "s"}"\n'
+    )
+    with pytest.raises(ConfigError, match="usb"):
+        load_config(f)

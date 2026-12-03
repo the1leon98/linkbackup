@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "linkbackup"
+version = "1.0.0"
+description = "Hardlink-based versioned folder backups"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+linkbackup = "linkbackup.cli:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
