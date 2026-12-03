@@ -180,7 +180,12 @@ def protect_tree(root: Path) -> None:
             make_readonly(Path(dirpath) / filename)
 
 
-def _clear_readonly_and_retry(func, path, _exc) -> None:
+def _clear_readonly_and_retry(func, path, exc) -> None:
+    """rmtree error handler: retry once without the read-only flag."""
+    if isinstance(exc, tuple):  # Python 3.11 onerror passes sys.exc_info()
+        exc = exc[1]
+    if not isinstance(exc, PermissionError):
+        raise exc
     os.chmod(path, stat.S_IWRITE)
     func(path)
 
@@ -188,9 +193,21 @@ def _clear_readonly_and_retry(func, path, _exc) -> None:
 def remove_snapshot(target: Path, snapshot: Path) -> None:
     """Delete a snapshot (complete or .incomplete) despite write protection.
 
+    A complete snapshot is first renamed to *.incomplete, so an interrupted
+    deletion never leaves a partial snapshot that still counts as valid.
     Hardlinked files shared with other snapshots lose their read-only flag when
     deleted, so every remaining complete snapshot is protected again afterwards.
     """
+    if snapshot.parent.resolve() != target.resolve():
+        raise ValueError(f"{snapshot} is not a snapshot folder of {target}")
+    if not snapshot.name.endswith(INCOMPLETE_SUFFIX):
+        doomed = target / (snapshot.name + INCOMPLETE_SUFFIX)
+        counter = 1
+        while os.path.lexists(doomed):
+            counter += 1
+            doomed = target / f"{snapshot.name}.{counter}{INCOMPLETE_SUFFIX}"
+        os.rename(snapshot, doomed)
+        snapshot = doomed
     if sys.version_info >= (3, 12):
         shutil.rmtree(snapshot, onexc=_clear_readonly_and_retry)
     else:

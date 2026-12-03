@@ -4,6 +4,7 @@ import hashlib
 import os
 import stat
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -228,3 +229,58 @@ def test_describe_snapshots_marks_unreadable_manifest(tmp_path):
     assert [i.name for i in infos] == ["2026-12-03_18-00-00", "2026-12-04_18-00-00"]
     assert infos[0].error and "2026-12-03_18-00-00" in infos[0].error
     assert infos[1].error is None
+
+
+def test_interrupted_remove_snapshot_leaves_no_valid_snapshot(tmp_path, monkeypatch):
+    import shutil
+
+    snap = _complete_snapshot(tmp_path, "2026-12-03_18-00-00")
+    write_file(snap / "docs" / "f.txt", "x")
+    protect_tree(snap)
+
+    def broken_rmtree(path, *args, **kwargs):
+        victim = Path(path) / "docs" / "f.txt"  # some progress, then a failure
+        os.chmod(victim, stat.S_IWRITE | stat.S_IREAD)
+        victim.unlink()
+        raise OSError(5, "I/O error")
+
+    monkeypatch.setattr(shutil, "rmtree", broken_rmtree)
+    with pytest.raises(OSError):
+        remove_snapshot(tmp_path, snap)
+    monkeypatch.undo()
+    assert list_snapshots(tmp_path) == []
+    assert not snap.exists()
+    assert list(tmp_path.glob("*.incomplete"))
+
+
+def test_remove_snapshot_when_incomplete_name_taken(tmp_path):
+    snap = _complete_snapshot(tmp_path, "2026-12-03_18-00-00")
+    other = tmp_path / "2026-12-03_18-00-00.incomplete"
+    write_file(other / "x.txt", "x")
+    remove_snapshot(tmp_path, snap)
+    assert not snap.exists()
+    assert list_snapshots(tmp_path) == []
+
+
+def test_remove_snapshot_rejects_foreign_path(tmp_path):
+    target = tmp_path / "target"
+    target.mkdir()
+    elsewhere = _complete_snapshot(tmp_path / "elsewhere", "2026-12-03_18-00-00")
+    with pytest.raises(ValueError):
+        remove_snapshot(target, elsewhere)
+    assert elsewhere.exists()
+
+
+def test_rmtree_handler_retries_only_permission_errors(tmp_path):
+    f = write_file(tmp_path / "f.txt", "x")
+    os.chmod(f, stat.S_IREAD)
+    calls = []
+    store._clear_readonly_and_retry(calls.append, str(f), PermissionError(13, "denied"))
+    assert calls == [str(f)] and os.stat(f).st_mode & stat.S_IWRITE
+    err = OSError(5, "I/O error")
+    with pytest.raises(OSError) as info:
+        store._clear_readonly_and_retry(calls.append, str(f), err)
+    assert info.value is err and len(calls) == 1
+    with pytest.raises(OSError) as info:  # Python 3.11 onerror passes exc_info
+        store._clear_readonly_and_retry(calls.append, str(f), (OSError, err, None))
+    assert info.value is err and len(calls) == 1
