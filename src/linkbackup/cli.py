@@ -99,6 +99,9 @@ def _cmd_list(config: Config, args: argparse.Namespace) -> int:
         print("No snapshots found.")
         return 0
     for info in infos:
+        if info.error:
+            print(f"{info.name}  manifest unreadable")
+            continue
         print(f"{info.name}  {info.file_count} files  new: {format_size(info.new_bytes)}")
     return 0
 
@@ -142,6 +145,8 @@ def _cmd_verify(config: Config, args: argparse.Namespace) -> int:
             continue
         exit_code = 1
         print(f"{report.snapshot}: FAILED ({report.checked} files checked)")
+        if report.error:
+            print(f"  {report.error}")
         for key in report.missing:
             print(f"  missing: {key}")
         for key in report.corrupted:
@@ -185,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    except (BackupError, store.LockError, RestoreError, OSError) as exc:
+    except (BackupError, store.LockError, store.ManifestError, RestoreError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     finally:

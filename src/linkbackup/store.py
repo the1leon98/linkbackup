@@ -37,6 +37,7 @@ class SnapshotInfo:
     name: str
     file_count: int
     new_bytes: int  # sum of sizes of entries that are new or differ from the previous snapshot
+    error: str | None = None  # set if the manifest could not be read
 
 
 class LockError(Exception):
@@ -45,6 +46,10 @@ class LockError(Exception):
 
 class SourceReadError(OSError):
     """A source file could not be opened or read."""
+
+
+class ManifestError(ValueError):
+    """A snapshot's manifest is missing, unreadable or malformed."""
 
 
 def new_snapshot_name(target: Path, now: datetime) -> str:
@@ -71,8 +76,17 @@ def list_snapshots(target: Path) -> list[Path]:
 
 
 def read_manifest(snapshot: Path) -> dict[str, FileEntry]:
-    data = json.loads((snapshot / MANIFEST_NAME).read_text(encoding="utf-8"))
-    return {key: FileEntry(**value) for key, value in data["files"].items()}
+    """Return the manifest entries of snapshot; raise ManifestError if unusable."""
+    try:
+        data = json.loads((snapshot / MANIFEST_NAME).read_text(encoding="utf-8"))
+        if data["format"] != 1:
+            raise ValueError(f"unsupported format {data['format']!r}")
+        return {key: FileEntry(**value) for key, value in data["files"].items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        detail = f"missing key {exc}" if isinstance(exc, KeyError) else str(exc)
+        raise ManifestError(
+            f"manifest of snapshot {snapshot.name} is unreadable: {detail}"
+        ) from exc
 
 
 def write_manifest(snapshot: Path, entries: dict[str, FileEntry]) -> None:
@@ -190,7 +204,11 @@ def describe_snapshots(target: Path) -> list[SnapshotInfo]:
     infos: list[SnapshotInfo] = []
     previous: dict[str, FileEntry] = {}
     for snapshot in list_snapshots(target):
-        manifest = read_manifest(snapshot)
+        try:
+            manifest = read_manifest(snapshot)
+        except ManifestError as exc:
+            infos.append(SnapshotInfo(snapshot.name, 0, 0, error=str(exc)))
+            continue
         new_bytes = sum(
             entry.size for key, entry in manifest.items() if previous.get(key) != entry
         )

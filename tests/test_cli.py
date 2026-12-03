@@ -168,3 +168,38 @@ def test_failed_file_survives_prune_with_keep_1(make_config, tmp_path, monkeypat
     [snap] = store.list_snapshots(config.target)
     assert (snap / "docs" / "sub" / "b.txt").read_text(encoding="utf-8") == "beta\n"
     assert "docs/sub/b.txt" in store.read_manifest(snap)
+
+
+def _corrupt(snapshot):
+    manifest = snapshot / "manifest.json"
+    os.chmod(manifest, stat.S_IWRITE | stat.S_IREAD)
+    manifest.write_text("{broken", encoding="utf-8")
+
+
+def test_list_and_verify_with_corrupt_manifest(make_config, tmp_path, capsys):
+    config = make_config()
+    cfg = tmp_path / "config.toml"
+    run(cfg, "backup")
+    run(cfg, "backup")
+    first, second = store.list_snapshots(config.target)
+    _corrupt(first)
+    capsys.readouterr()
+    assert run(cfg, "list") == 0
+    out = capsys.readouterr().out
+    assert f"{first.name}  manifest unreadable" in out and second.name in out
+    assert run(cfg, "verify", "--all") == 1
+    captured = capsys.readouterr()
+    assert f"{first.name}: FAILED" in captured.out
+    assert f"{second.name}: OK" in captured.out
+    assert "Traceback" not in captured.err
+
+
+def test_manifest_error_maps_to_exit_1(make_config, tmp_path, monkeypatch, capsys):
+    make_config()
+
+    def boom(target):
+        raise store.ManifestError("manifest of snapshot X is unreadable")
+
+    monkeypatch.setattr(store, "describe_snapshots", boom)
+    assert run(tmp_path / "config.toml", "list") == 1
+    assert capsys.readouterr().err.startswith("error: manifest of snapshot X")

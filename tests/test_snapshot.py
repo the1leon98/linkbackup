@@ -334,3 +334,16 @@ def test_leftover_incomplete_file_is_not_removed(make_config):
     r = run_backup(cfg, now=T1)
     assert r.snapshot in list_snapshots(cfg.target)
     assert stray.read_text(encoding="utf-8") == "mine"
+
+
+def test_unreadable_base_manifest_copies_everything(make_config):
+    cfg = make_config()
+    r1 = run_backup(cfg, now=T1)
+    manifest = r1.snapshot / store.MANIFEST_NAME
+    os.chmod(manifest, stat.S_IWRITE | stat.S_IREAD)
+    manifest.write_text("{broken", encoding="utf-8")
+    r2 = run_backup(cfg, now=T2)
+    assert r2.copied == 4 and r2.linked == 0 and r2.failed == []
+    assert any(r1.snapshot.name in w for w in r2.warnings)
+    dry = run_backup(cfg, dry_run=True, now=T3)
+    assert dry.linked == 4  # newest manifest (r2) is fine again

@@ -42,3 +42,13 @@ def test_verify_detects_missing(make_config):
     assert not report.ok
     assert report.missing == ["code/main.py"]
     assert report.corrupted == []
+
+
+def test_verify_unreadable_manifest_is_reported(make_config):
+    r = run_backup(make_config(), now=T0)
+    manifest = r.snapshot / "manifest.json"
+    os.chmod(manifest, stat.S_IWRITE | stat.S_IREAD)
+    manifest.write_text("{broken", encoding="utf-8")
+    report = verify_snapshot(r.snapshot)
+    assert not report.ok
+    assert report.error and r.snapshot.name in report.error

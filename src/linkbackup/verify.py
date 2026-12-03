@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from linkbackup.store import read_manifest, sha256_file
+from linkbackup.store import ManifestError, read_manifest, sha256_file
 
 
 @dataclass
@@ -14,14 +14,18 @@ class VerifyReport:
     checked: int
     missing: list[str]
     corrupted: list[str]
+    error: str | None = None  # set if the manifest could not be read
 
     @property
     def ok(self) -> bool:
-        return not self.missing and not self.corrupted
+        return not self.missing and not self.corrupted and self.error is None
 
 
 def verify_snapshot(snapshot: Path) -> VerifyReport:
-    manifest = read_manifest(snapshot)
+    try:
+        manifest = read_manifest(snapshot)
+    except ManifestError as exc:
+        return VerifyReport(snapshot.name, 0, [], [], error=str(exc))
     missing: list[str] = []
     corrupted: list[str] = []
     for key, entry in manifest.items():

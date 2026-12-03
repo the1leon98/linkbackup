@@ -97,7 +97,13 @@ def _backup_sources(
     `base` is the newest complete snapshot. Unchanged files are hardlinked to it
     unless full_copy is set; files that cannot be read keep their version from it.
     """
-    base_entries = store.read_manifest(base) if base else {}
+    base_entries: dict[str, store.FileEntry] = {}
+    if base:
+        try:
+            base_entries = store.read_manifest(base)
+        except store.ManifestError as exc:
+            _warn(result, f"{exc}; not using it as base, copying all files.")
+            base = None
     entries: dict[str, store.FileEntry] = {}
     ctx = _Context(dest, base, base_entries, entries, result, full_copy)
     for source in config.sources:

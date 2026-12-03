@@ -184,3 +184,47 @@ def test_remove_snapshot_incomplete_dir(tmp_path):
     assert not inc.exists()
     assert not f.exists()
     assert not os.stat(kept).st_mode & stat.S_IWRITE
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,  # manifest file missing
+        "{not json",
+        b"\xff\xfe\x00garbage",
+        "[]",
+        '{"format": 1}',
+        '{"format": 2, "files": {}}',
+        '{"format": 1, "files": []}',
+        '{"format": 1, "files": {"a": {"size": 1}}}',
+    ],
+)
+def test_read_manifest_errors_name_the_snapshot(tmp_path, content):
+    snap = tmp_path / "2026-12-03_18-00-00"
+    snap.mkdir()
+    if isinstance(content, bytes):
+        (snap / "manifest.json").write_bytes(content)
+    elif content is not None:
+        (snap / "manifest.json").write_text(content, encoding="utf-8")
+    with pytest.raises(store.ManifestError, match="2026-12-03_18-00-00"):
+        read_manifest(snap)
+
+
+def test_manifest_error_is_value_error():
+    assert issubclass(store.ManifestError, ValueError)
+
+
+def _corrupt_manifest(snapshot):
+    manifest = snapshot / "manifest.json"
+    os.chmod(manifest, stat.S_IWRITE | stat.S_IREAD)
+    manifest.write_text("{broken", encoding="utf-8")
+
+
+def test_describe_snapshots_marks_unreadable_manifest(tmp_path):
+    a = _complete_snapshot(tmp_path, "2026-12-03_18-00-00")
+    _complete_snapshot(tmp_path, "2026-12-04_18-00-00")
+    _corrupt_manifest(a)
+    infos = store.describe_snapshots(tmp_path)
+    assert [i.name for i in infos] == ["2026-12-03_18-00-00", "2026-12-04_18-00-00"]
+    assert infos[0].error and "2026-12-03_18-00-00" in infos[0].error
+    assert infos[1].error is None
