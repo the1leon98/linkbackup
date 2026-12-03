@@ -147,3 +147,24 @@ def test_python_dash_m():
         capture_output=True, text=True, check=True,
     )
     assert out.stdout.strip().endswith("1.0.0")
+
+
+def test_failed_file_survives_prune_with_keep_1(make_config, tmp_path, monkeypatch):
+    config = make_config(keep=1)
+    cfg = tmp_path / "config.toml"
+    assert run(cfg, "backup") == 0
+    b = tmp_path / "src" / "docs" / "sub" / "b.txt"
+    b.write_text("beta v2\n", encoding="utf-8")
+    os.utime(b, (1_000_000_000, 1_000_000_000))
+    real = store.copy_with_hash
+
+    def flaky(src, dst):
+        if src == b:
+            raise store.SourceReadError(13, "locked")
+        return real(src, dst)
+
+    monkeypatch.setattr(store, "copy_with_hash", flaky)
+    assert run(cfg, "backup") == 1
+    [snap] = store.list_snapshots(config.target)
+    assert (snap / "docs" / "sub" / "b.txt").read_text(encoding="utf-8") == "beta\n"
+    assert "docs/sub/b.txt" in store.read_manifest(snap)

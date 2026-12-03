@@ -257,3 +257,80 @@ def test_link_retries_after_permission_error_on_readonly_base(make_config, monke
     assert os.path.samefile(r1.snapshot / "docs/a.txt", r2.snapshot / "docs/a.txt")
     for snap in (r1.snapshot, r2.snapshot):
         assert not (snap / "docs/a.txt").stat().st_mode & stat.S_IWRITE
+
+
+def _fail_copy_for(monkeypatch, filename):
+    real = store.copy_with_hash
+
+    def flaky(src, dst):
+        if Path(src).name == filename and "src" in Path(src).parts:
+            raise SourceReadError(errno.EACCES, "locked")
+        return real(src, dst)
+
+    monkeypatch.setattr(store, "copy_with_hash", flaky)
+
+
+def test_unreadable_changed_file_keeps_previous_version(make_config, monkeypatch):
+    cfg = make_config()
+    r1 = run_backup(cfg, now=T1)
+    write_file(_src(cfg, "docs") / "sub" / "b.txt", "beta v2\n", mtime=1_000_000_000)
+    _fail_copy_for(monkeypatch, "b.txt")
+    r2 = run_backup(cfg, now=T2)
+    assert r2.failed == ["docs/sub/b.txt"]
+    assert read_manifest(r2.snapshot)["docs/sub/b.txt"] == read_manifest(r1.snapshot)["docs/sub/b.txt"]
+    assert os.path.samefile(r1.snapshot / "docs/sub/b.txt", r2.snapshot / "docs/sub/b.txt")
+    assert any("docs/sub/b.txt" in w and "previous version" in w for w in r2.warnings)
+
+
+def test_unstattable_file_keeps_previous_version(make_config, monkeypatch):
+    cfg = make_config()
+    r1 = run_backup(cfg, now=T1)
+    victim = _src(cfg, "docs") / "sub" / "b.txt"
+    real_stat = Path.stat
+
+    def stat_(self, *args, follow_symlinks=True, **kwargs):
+        if self == victim and follow_symlinks:
+            raise PermissionError(errno.EACCES, "denied", str(self))
+        return real_stat(self, *args, follow_symlinks=follow_symlinks, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat_)
+    r2 = run_backup(cfg, now=T2)
+    monkeypatch.undo()
+    assert r2.failed == ["docs/sub/b.txt"]
+    assert "docs/sub/b.txt" in read_manifest(r2.snapshot)
+    assert os.path.samefile(r1.snapshot / "docs/sub/b.txt", r2.snapshot / "docs/sub/b.txt")
+
+
+def test_unreadable_file_keeps_previous_version_in_full_copy_mode(make_config, monkeypatch):
+    cfg = make_config(allow_full_copy=True)
+    monkeypatch.setattr(store, "supports_hardlinks", lambda target: False)
+    r1 = run_backup(cfg, now=T1)
+    write_file(_src(cfg, "docs") / "sub" / "b.txt", "beta v2\n", mtime=1_000_000_000)
+    _fail_copy_for(monkeypatch, "b.txt")
+    r2 = run_backup(cfg, now=T2)
+    assert r2.failed == ["docs/sub/b.txt"]
+    assert (r2.snapshot / "docs/sub/b.txt").read_text(encoding="utf-8") == "beta\n"
+    assert not os.path.samefile(r1.snapshot / "docs/sub/b.txt", r2.snapshot / "docs/sub/b.txt")
+    assert read_manifest(r2.snapshot)["docs/sub/b.txt"] == read_manifest(r1.snapshot)["docs/sub/b.txt"]
+
+
+def test_broken_base_file_falls_back_to_copy(make_config):
+    cfg = make_config()
+    r1 = run_backup(cfg, now=T1)
+    (r1.snapshot / "docs" / "a.txt").unlink()  # damaged by hand
+    r2 = run_backup(cfg, now=T2)
+    assert r2.failed == []
+    assert r2.copied == 1 and r2.linked == 3
+    assert (r2.snapshot / "docs/a.txt").read_text(encoding="utf-8") == "alpha\n"
+    assert any("docs/a.txt" in w for w in r2.warnings)
+    r3 = run_backup(cfg, now=T3)
+    assert r3.failed == [] and r3.linked == 4
+
+
+def test_leftover_incomplete_file_is_not_removed(make_config):
+    cfg = make_config()
+    cfg.target.mkdir()
+    stray = write_file(cfg.target / "notes.incomplete", "mine")
+    r = run_backup(cfg, now=T1)
+    assert r.snapshot in list_snapshots(cfg.target)
+    assert stray.read_text(encoding="utf-8") == "mine"

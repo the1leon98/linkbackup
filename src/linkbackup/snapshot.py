@@ -56,14 +56,17 @@ def run_backup(
                 result.full_copy = True
                 _warn(result, "Target has no hardlink support: making full copies.")
             for leftover in target.glob("*" + store.INCOMPLETE_SUFFIX):
-                store.remove_snapshot(target, leftover)
+                if leftover.is_dir():
+                    store.remove_snapshot(target, leftover)
             snapshots = store.list_snapshots(target)
-            base = None if result.full_copy or not snapshots else snapshots[-1]
+            base = snapshots[-1] if snapshots else None
 
             name = store.new_snapshot_name(target, now)
             incomplete = target / (name + store.INCOMPLETE_SUFFIX)
             incomplete.mkdir()
-            entries = _backup_sources(config, incomplete, base, result)
+            entries = _backup_sources(
+                config, incomplete, base, result, full_copy=result.full_copy
+            )
             store.write_manifest(incomplete, entries)
             store.protect_tree(incomplete)
             final = target / name
@@ -82,26 +85,41 @@ def _warn(result: BackupResult, message: str) -> None:
 
 
 def _backup_sources(
-    config: Config, dest: Path | None, base: Path | None, result: BackupResult
+    config: Config,
+    dest: Path | None,
+    base: Path | None,
+    result: BackupResult,
+    *,
+    full_copy: bool = False,
 ) -> dict[str, store.FileEntry]:
+    """Back up all sources into dest (None = dry run).
+
+    `base` is the newest complete snapshot. Unchanged files are hardlinked to it
+    unless full_copy is set; files that cannot be read keep their version from it.
+    """
     base_entries = store.read_manifest(base) if base else {}
     entries: dict[str, store.FileEntry] = {}
+    ctx = _Context(dest, base, base_entries, entries, result, full_copy)
     for source in config.sources:
-        _backup_source(source, dest, base, base_entries, entries, result)
+        _backup_source(source, ctx)
     return entries
 
 
-def _backup_source(
-    source: Source,
-    dest: Path | None,
-    base: Path | None,
-    base_entries: dict[str, store.FileEntry],
-    entries: dict[str, store.FileEntry],
-    result: BackupResult,
-) -> None:
+@dataclass
+class _Context:
+    dest: Path | None
+    base: Path | None
+    base_entries: dict[str, store.FileEntry]
+    entries: dict[str, store.FileEntry]
+    result: BackupResult
+    full_copy: bool
+
+
+def _backup_source(source: Source, ctx: _Context) -> None:
+    dest, result = ctx.dest, ctx.result
     def walk_failed(exc: OSError) -> None:
         rel = Path(exc.filename).relative_to(source.path) if exc.filename else Path()
-        _file_failed(result, "/".join((source.name, *rel.parts)), exc)
+        _file_failed(ctx, "/".join((source.name, *rel.parts)), None, exc)
 
     walker = os.walk(source.path, followlinks=False, onerror=walk_failed)
     for dirpath, dirnames, filenames in walker:
@@ -129,37 +147,35 @@ def _backup_source(
                 _warn(result, f"Skipping symbolic link: {path}")
                 continue
             key = "/".join((source.name, *rel_dir.parts, name))
-            _backup_file(
-                path, key, dest_dir / name if dest_dir else None,
-                base, base_entries, entries, result,
-            )
+            _backup_file(path, key, dest_dir / name if dest_dir else None, ctx)
 
 
 def _excluded(name: str, patterns: tuple[str, ...]) -> bool:
     return any(fnmatch.fnmatch(name, pattern) for pattern in patterns)
 
 
-def _backup_file(
-    path: Path,
-    key: str,
-    dest_file: Path | None,
-    base: Path | None,
-    base_entries: dict[str, store.FileEntry],
-    entries: dict[str, store.FileEntry],
-    result: BackupResult,
-) -> None:
+def _backup_file(path: Path, key: str, dest_file: Path | None, ctx: _Context) -> None:
+    result = ctx.result
     try:
         st = path.stat()
     except OSError as exc:
-        _file_failed(result, key, exc)
+        _file_failed(ctx, key, dest_file, exc)
         return
-    old = base_entries.get(key)
-    if base and old and old.size == st.st_size and old.mtime_ns == st.st_mtime_ns:
-        if dest_file:
-            _link(base / key, dest_file)
-        entries[key] = old
-        result.linked += 1
-        return
+    old = ctx.base_entries.get(key)
+    unchanged = old and old.size == st.st_size and old.mtime_ns == st.st_mtime_ns
+    if ctx.base and unchanged and not ctx.full_copy:
+        if dest_file is None:  # dry run
+            result.linked += 1
+            return
+        try:
+            _link(ctx.base / key, dest_file)
+        except OSError as exc:
+            _warn(result, f"Could not hardlink {key} to the previous snapshot ({exc}); "
+                          "copying it instead.")
+        else:
+            ctx.entries[key] = old
+            result.linked += 1
+            return
     if dest_file is None:  # dry run
         result.copied += 1
         result.bytes_copied += st.st_size
@@ -168,9 +184,9 @@ def _backup_file(
         digest = store.copy_with_hash(path, dest_file)
     except store.SourceReadError as exc:
         dest_file.unlink(missing_ok=True)
-        _file_failed(result, key, exc)
+        _file_failed(ctx, key, dest_file, exc)
         return
-    entries[key] = store.FileEntry(st.st_size, st.st_mtime_ns, digest)
+    ctx.entries[key] = store.FileEntry(st.st_size, st.st_mtime_ns, digest)
     result.copied += 1
     result.bytes_copied += st.st_size
 
@@ -187,6 +203,30 @@ def _link(src: Path, dst: Path) -> None:
             store.make_readonly(src)
 
 
-def _file_failed(result: BackupResult, key: str, exc: OSError) -> None:
-    result.failed.append(key)
-    _warn(result, f"Could not back up {key}: {exc}")
+def _file_failed(ctx: _Context, key: str, dest_file: Path | None, exc: OSError) -> None:
+    """Report a file that could not be backed up; keep its previous version if any."""
+    ctx.result.failed.append(key)
+    if dest_file is not None and _keep_previous(ctx, key, dest_file):
+        _warn(ctx.result, f"Could not back up {key}: {exc} (kept the previous version)")
+    else:
+        _warn(ctx.result, f"Could not back up {key}: {exc}")
+
+
+def _keep_previous(ctx: _Context, key: str, dest_file: Path) -> bool:
+    """Carry the base snapshot's version of key into dest_file; False if impossible."""
+    old = ctx.base_entries.get(key)
+    if ctx.base is None or old is None:
+        return False
+    if ctx.full_copy:
+        try:
+            store.copy_with_hash(ctx.base / key, dest_file)
+        except store.SourceReadError:  # base file unreadable; write errors still abort
+            dest_file.unlink(missing_ok=True)
+            return False
+    else:
+        try:
+            _link(ctx.base / key, dest_file)
+        except OSError:
+            return False
+    ctx.entries[key] = old
+    return True
