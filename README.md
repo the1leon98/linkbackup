@@ -27,7 +27,9 @@ linkbackup restore latest --to C:/Restore
 ```
 
 Commands: `backup`, `list`, `prune`, `restore`, `verify`. Exit codes: 0 OK, 1 error or files
-failed, 2 configuration error. The full documentation is below in German.
+failed, 2 configuration error. Relative paths in the config file are resolved against the
+folder that contains the config file. A file that cannot be read keeps its version from the
+previous snapshot and is reported as failed. The full documentation is below in German.
 
 ## Deutsch
 
@@ -135,7 +137,7 @@ aktuellen Ordner gelesen. `linkbackup --version` zeigt die Version.
 | `backup [--dry-run]` | Erzeugt einen neuen Snapshot aller Quellen und räumt danach automatisch alte Snapshots auf (`prune`). Mit `--dry-run` wird nur angezeigt, wie viele Dateien kopiert und verlinkt würden und welche Snapshots entfernt würden. |
 | `list` | Zeigt alle Snapshots mit Name, Dateianzahl und Größe der neu hinzugekommenen Daten. |
 | `prune [--dry-run]` | Löscht die ältesten Snapshots über `keep` hinaus. Mit `--dry-run` wird nur angezeigt, was entfernt würde. |
-| `restore SNAPSHOT --to ORDNER [--source NAME] [--force]` | Kopiert einen Snapshot (`SNAPSHOT` ist ein Name aus `list` oder `latest`) in den Zielordner. `--source` stellt nur eine Quelle wieder her. Ohne `--force` bricht der Befehl ab, wenn dort Dateien überschrieben würden. Wiederhergestellte Dateien sind nicht schreibgeschützt. |
+| `restore SNAPSHOT --to ORDNER [--source NAME] [--force]` | Kopiert einen Snapshot (`SNAPSHOT` ist ein Name aus `list` oder `latest`) in den Zielordner. `--source` stellt nur eine Quelle wieder her. Ohne `--force` bricht der Befehl ab, wenn dort Dateien überschrieben würden. Der Zielordner darf nicht im Backup-Ziel liegen. Fehlt eine Datei aus dem Manifest im Snapshot, wird nichts wiederhergestellt. Wiederhergestellte Dateien sind nicht schreibgeschützt. |
 | `verify [SNAPSHOT \| --all]` | Berechnet die SHA-256 aller Dateien neu und vergleicht mit dem Manifest. Ohne Angabe wird der neueste Snapshot geprüft, mit `--all` jeder. Meldet fehlende und beschädigte Dateien. |
 
 Beispielausgabe von `backup`:
@@ -145,7 +147,17 @@ Snapshot 2026-12-03_18-00-00: 3 copied (1.2 MB), 412 linked, 0.8s
 ```
 
 Warnungen (zum Beispiel übersprungene symbolische Links oder nicht lesbare Dateien) erscheinen
-auf der Fehlerausgabe und, bei `backup`, zusätzlich in `linkbackup.log` im Zielordner.
+auf der Fehlerausgabe und, bei `backup`, zusätzlich in `linkbackup.log` im Zielordner. Bricht
+ein `backup` ab, steht auch die Fehlermeldung im Log.
+
+Ist eine Datei nicht lesbar (zum Beispiel weil sie in Word geöffnet ist), übernimmt der neue
+Snapshot ihre Version aus dem vorherigen Snapshot. Die Datei wird trotzdem als fehlgeschlagen
+gemeldet (Exit-Code 1), aber durch das anschließende Aufräumen geht ihre letzte gute Kopie nicht
+verloren. Kann eine unveränderte Datei nicht verlinkt werden, wird sie stattdessen neu kopiert.
+
+Ist das Manifest eines Snapshots beschädigt oder fehlt es, zeigt `list` den Snapshot als
+„manifest unreadable“, `verify` meldet ihn als fehlerhaft, und `backup` kopiert alle Dateien
+neu, statt ihn als Basis zu verwenden.
 
 ### Konfiguration
 
@@ -154,7 +166,7 @@ auf der Fehlerausgabe und, bei `backup`, zusätzlich in `linkbackup.log` im Ziel
 ```toml
 target = "E:/Backups"          # Wohin gesichert wird
 keep = 10                      # Anzahl Snapshots, die behalten werden (1–1000)
-allow_full_copy = false        # siehe 5.4
+allow_full_copy = false        # true = ohne Hardlinks vollständige Kopien anlegen (z. B. FAT32/exFAT)
 
 [[sources]]
 name = "ausbildung"            # eindeutig, wird Ordnername im Snapshot
@@ -163,13 +175,15 @@ exclude = ["*.tmp", "~$*", "node_modules", ".git"]
 ```
 
 - `target`: Zielordner für die Snapshots.
+- Relative Pfade in `target` und `path` gelten relativ zum Ordner der Konfigurationsdatei, nicht
+  zum aktuellen Arbeitsordner.
 - `keep`: Anzahl der Snapshots, die behalten werden (1 bis 1000, Standard 10). Die Obergrenze
   kommt von NTFS, das höchstens 1023 Hardlinks pro Datei erlaubt.
 - `allow_full_copy`: Standard `false`. Unterstützt das Ziel keine Hardlinks, bricht das Tool
   dann mit einer Erklärung ab. Mit `true` erstellt es stattdessen vollständige Kopien und warnt.
   Das kann den Datenträger schnell füllen.
-- `[[sources]]`: Eine oder mehrere Quellen. `name` muss eindeutig sein und wird der Ordnername
-  im Snapshot, `path` ist der Quellordner. `exclude` ist eine Liste von Mustern
+- `[[sources]]`: Eine oder mehrere Quellen. `name` muss eindeutig sein (ohne Unterscheidung von
+  Groß- und Kleinschreibung) und wird der Ordnername im Snapshot, `path` ist der Quellordner. `exclude` ist eine Liste von Mustern
   (`fnmatch`), die auf Datei- und Ordnernamen angewendet werden.
 
 Beim Start wird alles geprüft: Pfade existieren, Namen sind eindeutig, `keep` liegt im erlaubten

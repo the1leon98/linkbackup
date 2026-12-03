@@ -1,6 +1,6 @@
 target = "E:/Backups"          # Wohin gesichert wird
 keep = 10                      # Anzahl Snapshots, die behalten werden (1–1000)
-allow_full_copy = false        # siehe 5.4
+allow_full_copy = false        # true = ohne Hardlinks vollständige Kopien anlegen (z. B. FAT32/exFAT)
 
 [[sources]]
 name = "ausbildung"            # eindeutig, wird Ordnername im Snapshot
