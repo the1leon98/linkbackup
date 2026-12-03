@@ -32,6 +32,13 @@ class FileEntry:
     sha256: str
 
 
+@dataclass(frozen=True)
+class SnapshotInfo:
+    name: str
+    file_count: int
+    new_bytes: int  # sum of sizes of entries that are new or differ from the previous snapshot
+
+
 class LockError(Exception):
     """Another run holds the lock on the target."""
 
@@ -176,3 +183,17 @@ def remove_snapshot(target: Path, snapshot: Path) -> None:
         shutil.rmtree(snapshot, onerror=_clear_readonly_and_retry)
     for remaining in list_snapshots(target):
         protect_tree(remaining)
+
+
+def describe_snapshots(target: Path) -> list[SnapshotInfo]:
+    """Summarize complete snapshots, oldest first."""
+    infos: list[SnapshotInfo] = []
+    previous: dict[str, FileEntry] = {}
+    for snapshot in list_snapshots(target):
+        manifest = read_manifest(snapshot)
+        new_bytes = sum(
+            entry.size for key, entry in manifest.items() if previous.get(key) != entry
+        )
+        infos.append(SnapshotInfo(snapshot.name, len(manifest), new_bytes))
+        previous = manifest
+    return infos
