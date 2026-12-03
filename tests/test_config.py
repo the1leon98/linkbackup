@@ -21,7 +21,7 @@ def test_defaults(tmp_path):
     (tmp_path / "s").mkdir()
     cfg_file = tmp_path / "c.toml"
     cfg_file.write_text(
-        f'target = "{tmp_path / "t"}"\n[[sources]]\nname = "s"\npath = "{tmp_path / "s"}"\n'
+        f'target = "{(tmp_path / "t").as_posix()}"\n[[sources]]\nname = "s"\npath = "{(tmp_path / "s").as_posix()}"\n'
     )
     cfg = load_config(cfg_file)
     assert cfg.keep == 10
@@ -95,7 +95,7 @@ def test_target_inside_source(tmp_path):
     (tmp_path / "s").mkdir()
     f = tmp_path / "c.toml"
     f.write_text(
-        f'target = "{tmp_path / "s" / "backups"}"\n[[sources]]\nname = "s"\npath = "{tmp_path / "s"}"\n'
+        f'target = "{(tmp_path / "s" / "backups").as_posix()}"\n[[sources]]\nname = "s"\npath = "{(tmp_path / "s").as_posix()}"\n'
     )
     with pytest.raises(ConfigError, match="target"):
         load_config(f)
@@ -105,7 +105,7 @@ def test_source_inside_target(tmp_path):
     (tmp_path / "t" / "s").mkdir(parents=True)
     f = tmp_path / "c.toml"
     f.write_text(
-        f'target = "{tmp_path / "t"}"\n[[sources]]\nname = "s"\npath = "{tmp_path / "t" / "s"}"\n'
+        f'target = "{(tmp_path / "t").as_posix()}"\n[[sources]]\nname = "s"\npath = "{(tmp_path / "t" / "s").as_posix()}"\n'
     )
     with pytest.raises(ConfigError, match="target"):
         load_config(f)
@@ -115,7 +115,7 @@ def test_target_parent_missing(tmp_path):
     (tmp_path / "s").mkdir()
     f = tmp_path / "c.toml"
     f.write_text(
-        f'target = "{tmp_path / "usb" / "backups"}"\n[[sources]]\nname = "s"\npath = "{tmp_path / "s"}"\n'
+        f'target = "{(tmp_path / "usb" / "backups").as_posix()}"\n[[sources]]\nname = "s"\npath = "{(tmp_path / "s").as_posix()}"\n'
     )
     with pytest.raises(ConfigError, match="usb"):
         load_config(f)

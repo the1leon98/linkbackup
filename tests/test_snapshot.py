@@ -317,7 +317,9 @@ def test_unreadable_file_keeps_previous_version_in_full_copy_mode(make_config, m
 def test_broken_base_file_falls_back_to_copy(make_config):
     cfg = make_config()
     r1 = run_backup(cfg, now=T1)
-    (r1.snapshot / "docs" / "a.txt").unlink()  # damaged by hand
+    damaged = r1.snapshot / "docs" / "a.txt"
+    os.chmod(damaged, stat.S_IREAD | stat.S_IWRITE)  # snapshot files are read-only
+    damaged.unlink()  # damaged by hand
     r2 = run_backup(cfg, now=T2)
     assert r2.failed == []
     assert r2.copied == 1 and r2.linked == 3
