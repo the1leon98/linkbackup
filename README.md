@@ -1,6 +1,6 @@
 # linkbackup
 
-[![CI](https://github.com/OWNER/linkbackup/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/linkbackup/actions/workflows/ci.yml)
+[![CI](https://github.com/the1leon98/linkbackup/actions/workflows/ci.yml/badge.svg)](https://github.com/the1leon98/linkbackup/actions/workflows/ci.yml)
 
 Hardlink-based versioned folder backups for Windows and Linux. Python 3.11+, no runtime dependencies.
 
