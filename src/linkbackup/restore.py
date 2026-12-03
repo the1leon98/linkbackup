@@ -7,7 +7,7 @@ import shutil
 import stat
 from pathlib import Path
 
-from linkbackup.store import MANIFEST_NAME, list_snapshots
+from linkbackup.store import MANIFEST_NAME, FileEntry, list_snapshots, read_manifest
 
 _WRITABLE = stat.S_IWRITE | stat.S_IREAD
 
@@ -30,21 +30,42 @@ def resolve_snapshot(target: Path, name: str) -> Path:
     raise RestoreError(f"Unknown snapshot '{name}'. Available snapshots: {available}")
 
 
-def _plan(snapshot: Path, sources: list[str], dest: Path, flat: bool):
-    """Return (directories, [(source file, destination file)]) to create."""
+def _plan(
+    snapshot: Path,
+    manifest: dict[str, FileEntry],
+    sources: list[str],
+    dest: Path,
+    flat: bool,
+):
+    """Return (directories, [(source file, destination file)]) to create.
+
+    Files come from the manifest, so nothing is silently skipped; folders
+    (including empty ones) come from walking the snapshot.
+    """
+
+    def walk_failed(exc: OSError) -> None:
+        raise RestoreError(f"Cannot read {exc.filename} in snapshot {snapshot.name}: {exc}")
+
     dirs: list[Path] = []
     files: list[tuple[Path, Path]] = []
     for source in sources:
         root = snapshot / source
         base = dest if flat else dest / source
         dirs.append(base)
-        for dirpath, dirnames, filenames in os.walk(root):
+        for dirpath, dirnames, _filenames in os.walk(root, onerror=walk_failed):
             dirnames.sort()
             rel = Path(dirpath).relative_to(root)
             for dirname in dirnames:
                 dirs.append(base / rel / dirname)
-            for filename in sorted(filenames):
-                files.append((Path(dirpath) / filename, base / rel / filename))
+        prefix = source + "/"
+        for key in sorted(k for k in manifest if k.startswith(prefix)):
+            src = snapshot / key
+            if not src.is_file():
+                raise RestoreError(
+                    f"File {key} listed in the manifest is missing from snapshot "
+                    f"{snapshot.name}. Nothing was restored. Run 'linkbackup verify'."
+                )
+            files.append((src, base.joinpath(*key[len(prefix):].split("/"))))
     return dirs, files
 
 
@@ -62,7 +83,14 @@ def restore_snapshot(
     its content goes directly into dest. Existing files are only overwritten
     with `force`; all conflicts are detected before anything is written.
     """
+    target_dir, dest_dir = Path(target).resolve(), Path(dest).resolve()
+    if dest_dir == target_dir or dest_dir.is_relative_to(target_dir):
+        raise RestoreError(
+            f"Cannot restore into {dest}: it is inside the backup target {target}. "
+            "Choose a folder outside the target."
+        )
     snapshot = resolve_snapshot(target, name)
+    manifest = read_manifest(snapshot)
     available = sorted(
         child.name
         for child in snapshot.iterdir()
@@ -78,7 +106,7 @@ def restore_snapshot(
     else:
         chosen = available
 
-    dirs, files = _plan(snapshot, chosen, dest, flat=source is not None)
+    dirs, files = _plan(snapshot, manifest, chosen, dest, flat=source is not None)
 
     # With force, only a directory standing where a file belongs is a conflict.
     conflicts = [d for _, d in files if os.path.lexists(d) and (not force or d.is_dir())]

@@ -203,3 +203,15 @@ def test_manifest_error_maps_to_exit_1(make_config, tmp_path, monkeypatch, capsy
     monkeypatch.setattr(store, "describe_snapshots", boom)
     assert run(tmp_path / "config.toml", "list") == 1
     assert capsys.readouterr().err.startswith("error: manifest of snapshot X")
+
+
+def test_restore_with_corrupt_manifest_exit_1(make_config, tmp_path, capsys):
+    config = make_config()
+    cfg = tmp_path / "config.toml"
+    run(cfg, "backup")
+    _corrupt(store.list_snapshots(config.target)[0])
+    capsys.readouterr()
+    assert run(cfg, "restore", "latest", "--to", str(tmp_path / "out")) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("error: manifest of snapshot") and "Traceback" not in err
+    assert not (tmp_path / "out").exists()

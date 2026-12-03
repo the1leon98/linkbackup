@@ -119,3 +119,47 @@ def test_restore_umlauts(make_config, tmp_path):
     dest = tmp_path / "out"
     restore_snapshot(cfg.target, snap.name, dest, source="docs")
     assert (dest / "Übersicht größe.txt").read_text(encoding="utf-8") == "Grüße\n"
+
+
+def test_restore_fails_on_unreadable_snapshot_folder(make_config, tmp_path, monkeypatch):
+    import errno
+    from pathlib import Path
+
+    cfg = make_config()
+    snap = _snapshot(cfg)
+    real = os.scandir
+
+    def scandir(path="."):
+        if Path(path) == snap / "docs" / "sub":
+            raise PermissionError(errno.EACCES, "denied", str(path))
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    dest = tmp_path / "out"
+    with pytest.raises(RestoreError, match="sub"):
+        restore_snapshot(cfg.target, snap.name, dest)
+    assert not dest.exists()
+
+
+def test_restore_fails_when_manifest_file_missing(make_config, tmp_path):
+    cfg = make_config()
+    snap = _snapshot(cfg)
+    victim = snap / "docs" / "sub" / "b.txt"
+    os.chmod(victim, stat.S_IWRITE | stat.S_IREAD)
+    victim.unlink()
+    dest = tmp_path / "out"
+    with pytest.raises(RestoreError, match="docs/sub/b.txt"):
+        restore_snapshot(cfg.target, snap.name, dest)
+    assert not dest.exists()
+
+
+@pytest.mark.parametrize("inside", ["", "restored", "nested/deeper"])
+def test_restore_into_target_is_refused(make_config, inside):
+    cfg = make_config()
+    snap = _snapshot(cfg)
+    dest = cfg.target / inside if inside else cfg.target
+    before = sorted(p.name for p in cfg.target.iterdir())
+    with pytest.raises(RestoreError, match="inside"):
+        restore_snapshot(cfg.target, snap.name, dest, force=True)
+    assert sorted(p.name for p in cfg.target.iterdir()) == before
+    assert not (snap / "docs" / "a.txt").stat().st_mode & stat.S_IWRITE
